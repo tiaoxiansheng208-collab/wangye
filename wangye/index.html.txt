@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <title>AI 照片云 3D 圣诞树 - 音乐版</title>
+    <style>
+        body { margin: 0; background: #010a01; overflow: hidden; font-family: 'Segoe UI', sans-serif; }
+        canvas { display: block; }
+        
+        /* UI 层 */
+        #ui-layer { position: fixed; top: 0; left: 0; width: 100%; height: 100%; pointer-events: none; z-index: 10; }
+        .panel { position: absolute; pointer-events: auto; background: rgba(0, 20, 0, 0.7); border: 1px solid #d4af37; color: #d4af37; padding: 20px; border-radius: 15px; backdrop-filter: blur(10px); }
+        
+        .left-panel { top: 20px; left: 20px; width: 220px; }
+        .upload-btn { background: #b22222; color: white; border: none; padding: 10px; width: 100%; border-radius: 5px; cursor: pointer; font-weight: bold; margin-bottom: 10px; }
+        #screenshot-btn { background: #d4af37; color: #000; border: none; padding: 10px; width: 100%; border-radius: 5px; cursor: pointer; font-weight: bold; }
+        
+        /* 音乐控制 */
+        .music-ctrl { margin-top: 15px; font-size: 0.8rem; display: flex; align-items: center; gap: 5px; }
+        
+        #video-preview { position: fixed; bottom: 20px; right: 20px; width: 160px; height: 120px; border: 2px solid #d4af37; border-radius: 10px; overflow: hidden; transform: scaleX(-1); }
+        #webcam { width: 100%; height: 100%; object-fit: cover; }
+        #status-bar { position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%); color: #fff; background: rgba(178, 34, 34, 0.8); padding: 8px 20px; border-radius: 30px; font-size: 0.9rem; }
+    </style>
+</head>
+<body>
+
+    <!-- 🎵 背景音乐音频 -->
+    <!-- 这是一个经典的圣诞伴奏曲链接 -->
+    <audio id="bgm" loop>
+        <source src="https://www.soundhelix.com/examples/mp3/SoundHelix-Song-1.mp3" type="audio/mpeg">
+    </audio>
+
+    <div id="ui-layer">
+        <div class="panel left-panel">
+            <h3 style="margin-top:0;">🎄 圣诞照片云</h3>
+            <button class="upload-btn" onclick="startExperience()">📁 上传照片 & 开启音乐</button>
+            <button id="screenshot-btn" onclick="takeScreenshot()">📸 生成分享海报</button>
+            
+            <div class="music-ctrl">
+                <input type="checkbox" id="musicToggle" checked onchange="toggleMusic()"> 
+                <label for="musicToggle">🎵 背景音乐</label>
+            </div>
+            <p style="font-size:0.7rem; color:#aaa; margin-top:10px;">提示：由于浏览器限制，点击上方红色按钮后音乐才会开始播放。</p>
+        </div>
+        <div id="status-bar">正在加载 3D 圣诞梦境...</div>
+    </div>
+
+    <div id="video-preview"><video id="webcam" autoplay playsinline></video></div>
+
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/EffectComposer.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/RenderPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/postprocessing/UnrealBloomPass.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js"></script>
+
+    <script>
+        let scene, camera, renderer, composer, particles, photoMeshes = [];
+        let currentState = 'tree';
+        const bgm = document.getElementById('bgm');
+
+        // --- 1. 音乐控制逻辑 ---
+        function startExperience() {
+            // 触发照片上传
+            const input = document.createElement('input');
+            input.type = 'file';
+            input.multiple = true;
+            input.accept = 'image/*';
+            input.onchange = (e) => handleUpload(e);
+            input.click();
+
+            // 关键：在这里启动音乐，因为用户点击了按钮，浏览器允许播放
+            playBGM();
+        }
+
+        function playBGM() {
+            bgm.play().catch(err => console.log("等待交互以播放音乐"));
+        }
+
+        function toggleMusic() {
+            const isChecked = document.getElementById('musicToggle').checked;
+            isChecked ? bgm.play() : bgm.pause();
+        }
+
+        // --- 2. 3D 场景逻辑 (保留之前的旗舰版功能) ---
+        function initScene() {
+            scene = new THREE.Scene();
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 1000);
+            camera.position.z = 8;
+
+            renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            document.body.appendChild(renderer.domElement);
+
+            const renderPass = new THREE.RenderPass(scene, camera);
+            const bloomPass = new THREE.UnrealBloomPass(new THREE.Vector2(window.innerWidth, window.innerHeight), 1.5, 0.4, 0.85);
+            bloomPass.strength = 1.2;
+
+            composer = new THREE.EffectComposer(renderer);
+            composer.addPass(renderPass);
+            composer.addPass(bloomPass);
+
+            createTree();
+        }
+
+        function createTree() {
+            const geo = new THREE.BufferGeometry();
+            const pos = [];
+            const colors = [];
+            for (let i = 0; i < 3000; i++) {
+                const h = Math.random() * 6 - 3;
+                const r = ((3 - h) / 6) * 1.5 * Math.random();
+                const a = Math.random() * Math.PI * 2;
+                pos.push(Math.cos(a)*r, h, Math.sin(a)*r);
+                colors.push(0.17, 0.35, 0.15); // 圣诞绿
+            }
+            geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+            geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
+            particles = new THREE.Points(geo, new THREE.PointsMaterial({ size: 0.04, vertexColors: true, blending: THREE.AdditiveBlending }));
+            scene.add(particles);
+        }
+
+        function handleUpload(e) {
+            const files = e.target.files;
+            for (let i = 0; i < files.length; i++) {
+                const url = URL.createObjectURL(files[i]);
+                const tex = new THREE.TextureLoader().load(url);
+                const mesh = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.8), new THREE.MeshBasicMaterial({ map: tex, transparent: true, side: THREE.DoubleSide }));
+                mesh.position.set((Math.random()-0.5)*10, (Math.random()-0.5)*10, (Math.random()-0.5)*10);
+                scene.add(mesh);
+                photoMeshes.push(mesh);
+            }
+            document.getElementById('status-bar').innerText = `已载入 ${photoMeshes.length} 张记忆照片`;
+        }
+
+        // --- 3. 手势与动画 ---
+        const hands = new Hands({ locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}` });
+        hands.setOptions({ maxNumHands: 1, minDetectionConfidence: 0.5 });
+        hands.onResults(results => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                const marks = results.multiHandLandmarks[0];
+                const dist = Math.sqrt((marks[4].x-marks[8].x)**2 + (marks[4].y-marks[8].y)**2);
+                if (dist < 0.05) currentState = 'focus';
+                else if (marks[12].y < marks[9].y) currentState = 'scatter';
+                else currentState = 'tree';
+                document.getElementById('status-bar').innerText = `模式：${currentState.toUpperCase()}`;
+            }
+        });
+
+        const videoElement = document.getElementById('webcam');
+        const cameraUtils = new Camera(videoElement, {
+            onFrame: async () => { await hands.send({ image: videoElement }); },
+            width: 640, height: 480
+        });
+        cameraUtils.start();
+
+        function animate() {
+            requestAnimationFrame(animate);
+            photoMeshes.forEach((mesh, idx) => {
+                let target = new THREE.Vector3();
+                if (currentState === 'tree') {
+                    const angle = (idx / photoMeshes.length) * Math.PI * 2;
+                    target.set(Math.cos(angle)*1.2, (idx/photoMeshes.length)*4-2, Math.sin(angle)*1.2);
+                } else if (currentState === 'scatter') {
+                    const t = Date.now() * 0.001;
+                    target.set(Math.sin(t+idx)*3, Math.cos(t*0.8+idx)*3, Math.sin(t*0.5+idx)*3);
+                    mesh.lookAt(camera.position);
+                } else if (currentState === 'focus' && idx === 0) {
+                    target.set(0, 0, 5);
+                    mesh.lookAt(camera.position);
+                }
+                mesh.position.lerp(target, 0.05);
+            });
+            composer.render();
+        }
+
+        function takeScreenshot() {
+            renderer.render(scene, camera);
+            const link = document.createElement('a');
+            link.download = '圣诞记忆海报.png';
+            link.href = renderer.domElement.toDataURL();
+            link.click();
+        }
+
+        window.addEventListener('resize', () => {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            composer.setSize(window.innerWidth, window.innerHeight);
+        });
+
+        initScene();
+        animate();
+    </script>
+</body>
+</html>
